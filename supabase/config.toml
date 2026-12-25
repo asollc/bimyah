@@ -1,0 +1,7 @@
+project_id = "xetlumsehzltnbucexdk"
+
+[functions.create-checkout]
+verify_jwt = false
+
+[functions.payments-webhook]
+verify_jwt = false

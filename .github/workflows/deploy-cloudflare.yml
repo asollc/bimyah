@@ -1,0 +1,75 @@
+name: Deploy to Cloudflare Workers
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Audit 2026-12-18 #14/#15/#45, audit 2026-12-25 misc:
+# - Dependency install/build code runs in a secret-free build job; the
+#   deploy job only downloads the built artifact and runs wrangler
+#   with the Cloudflare token. Wrangler is installed in the deploy job
+#   with `npm ci --ignore-scripts` from the shipped package-lock.json
+#   (wrangler 4.82.2 is exact-pinned there as a transitive dependency
+#   of @cloudflare/vite-plugin, with integrity hashes for its whole
+#   tree), never resolved fresh from the registry via npx in the
+#   token-holding job, and no install scripts run there.
+# - Every action is pinned to a full commit SHA (version in comment);
+#   update pins through reviewed changes only.
+# - Manual dispatch can only redeploy main, never an unreviewed branch.
+#   (Documented deploy paths are push-to-main and local
+#   `npx wrangler deploy` per DEPLOY.md; neither is affected.)
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx vite build
+        env:
+          VITE_DISCORD_CLIENT_ID: "1560384511793958922"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: worker-build
+          include-hidden-files: true
+          retention-days: 1
+          path: |
+            dist/**
+            .wrangler/deploy/config.json
+            wrangler.jsonc
+            package.json
+            package-lock.json
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: worker-build
+      # Install deploy tooling from the reviewed lockfile only, with
+      # integrity hashes and no install scripts, in a step that does
+      # not carry the Cloudflare token. Do not use npx here: it would
+      # re-resolve wrangler's transitive tree from floating ranges.
+      - name: Install deploy tooling from lockfile
+        run: npm ci --ignore-scripts
+      - name: Deploy to Cloudflare Workers
+        run: ./node_modules/.bin/wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
